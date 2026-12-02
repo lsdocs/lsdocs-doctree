@@ -1,7 +1,8 @@
 # lsdocs-doctree
 
-Part of [lsdocs](https://github.com/lsdocs), a static-site generator whose
-parsers, transformers and renderers are plugins.
+Part of [lsdocs](https://github.com/lsdocs), a documentation processor
+built on an LSP-style protocol, whose parsers, transformers and renderers
+are plugins.
 
 The document tree every lsdocs plugin exchanges: `Document`, `Node` (the
 core node kinds plus `Custom`), byte-offset `Span`s and front-matter
