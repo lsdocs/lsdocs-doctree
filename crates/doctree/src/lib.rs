@@ -213,6 +213,14 @@ pub enum Node {
     /// A link target with no content of its own, e.g. a reStructuredText
     /// label in front of a paragraph.
     Anchor(Anchor),
+    /// A cross-reference no plugin has resolved yet, e.g. `:py:func:` to an
+    /// object documented elsewhere. Resolvers replace it with a link, or
+    /// leave it for a later one; the host reports and unwraps what is left.
+    PendingReference(PendingReference),
+    /// An anchor naming a documented object (domain, kind, name), so that
+    /// inventories of the site can list it. Otherwise like
+    /// [`Node::Anchor`].
+    ObjectTarget(ObjectTarget),
     /// A node kind defined by a plugin rather than by lsdocs.
     Custom(Custom),
 }
@@ -253,6 +261,8 @@ impl Node {
             Node::Figure(_) => "figure",
             Node::Caption(_) => "caption",
             Node::Anchor(_) => "anchor",
+            Node::PendingReference(_) => "pending_reference",
+            Node::ObjectTarget(_) => "object_target",
             Node::Custom(c) => return Owned(format!("custom:{}", c.kind)),
         })
     }
@@ -289,6 +299,8 @@ impl Node {
             Node::Figure(n) => n.span,
             Node::Caption(n) => n.span,
             Node::Anchor(n) => n.span,
+            Node::PendingReference(n) => n.span,
+            Node::ObjectTarget(n) => n.span,
             Node::Custom(n) => n.span,
         }
     }
@@ -326,6 +338,8 @@ impl Node {
             Node::Figure(n) => &mut n.span,
             Node::Caption(n) => &mut n.span,
             Node::Anchor(n) => &mut n.span,
+            Node::PendingReference(n) => &mut n.span,
+            Node::ObjectTarget(n) => &mut n.span,
             Node::Custom(n) => &mut n.span,
         }
     }
@@ -353,6 +367,7 @@ impl Node {
             Node::Figure(n) => &n.children,
             Node::Caption(n) => &n.children,
             Node::Custom(n) => &n.children,
+            Node::PendingReference(n) => &n.children,
             Node::CodeBlock(_)
             | Node::ThematicBreak(_)
             | Node::Raw(_)
@@ -362,7 +377,8 @@ impl Node {
             | Node::LineBreak(_)
             | Node::FootnoteReference(_)
             | Node::Math(_)
-            | Node::Anchor(_) => &[],
+            | Node::Anchor(_)
+            | Node::ObjectTarget(_) => &[],
         }
     }
 
@@ -389,6 +405,7 @@ impl Node {
             Node::Figure(n) => Some(&mut n.children),
             Node::Caption(n) => Some(&mut n.children),
             Node::Custom(n) => Some(&mut n.children),
+            Node::PendingReference(n) => Some(&mut n.children),
             Node::CodeBlock(_)
             | Node::ThematicBreak(_)
             | Node::Raw(_)
@@ -398,7 +415,18 @@ impl Node {
             | Node::LineBreak(_)
             | Node::FootnoteReference(_)
             | Node::Math(_)
-            | Node::Anchor(_) => None,
+            | Node::Anchor(_)
+            | Node::ObjectTarget(_) => None,
+        }
+    }
+
+    /// The anchor id this node defines without content of its own: an
+    /// [`Node::Anchor`]'s or an [`Node::ObjectTarget`]'s.
+    pub fn anchor_id(&self) -> Option<&str> {
+        match self {
+            Node::Anchor(n) => Some(&n.id),
+            Node::ObjectTarget(n) => Some(&n.id),
+            _ => None,
         }
     }
 
@@ -465,6 +493,8 @@ mod de {
             "figure" => Figure,
             "caption" => Caption,
             "anchor" => Anchor,
+            "pending_reference" => PendingReference,
+            "object_target" => ObjectTarget,
             "custom" => Custom,
         )
     }
@@ -915,6 +945,57 @@ node_struct! {
 }
 
 node_struct! {
+    /// See [`Node::PendingReference`].
+    PendingReference {
+        /// The domain: `py`, `cpp`, `js`, ..., or `std` for labels, terms
+        /// and documents.
+        domain: String,
+        /// The role without its domain: `func`, `class`, `ref`, `doc`, ...
+        role: String,
+        /// The target as written, title split off, `~` and a leading `.`
+        /// removed.
+        target: String,
+        /// The qualified scope it was written in (module, class), innermost
+        /// last, for scoped lookups.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        scope: Vec<String>,
+        /// Whether the author gave a title. If not, a resolver may replace
+        /// `children` with a better one.
+        #[serde(default, skip_serializing_if = "is_false")]
+        explicit: bool,
+        /// Domain-specific extras.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        attrs: BTreeMap<String, Value>,
+        /// What to show, resolved or not.
+        #[serde(default)]
+        children: Vec<Node>,
+    }
+}
+
+node_struct! {
+    /// See [`Node::ObjectTarget`].
+    ObjectTarget {
+        /// The anchor identifier, as [`Anchor::id`].
+        id: String,
+        /// The domain: `py`, `cpp`, `std`, ...
+        domain: String,
+        /// The object type as inventories name it: `function`, `class`,
+        /// `label`, `term`, ...
+        kind: String,
+        /// The fully qualified name, e.g. `os.path.join`.
+        name: String,
+        /// A display name, if it differs from `name` (a section's title,
+        /// say).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display: Option<String>,
+    }
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+node_struct! {
     /// See [`Node::Custom`].
     Custom {
         /// The plugin-defined kind, e.g. `"mermaid"`. Selected as
@@ -992,6 +1073,62 @@ mod tests {
             .into(),
         ];
         doc
+    }
+
+    #[test]
+    fn pending_reference_round_trips() {
+        let node: Node = PendingReference {
+            domain: "py".into(),
+            role: "func".into(),
+            target: "os.path.join".into(),
+            scope: vec!["os".into()],
+            children: vec![text("join()")],
+            ..PendingReference::default()
+        }
+        .into();
+        let json = serde_json::to_value(&node).unwrap();
+        assert_eq!(json["type"], "pending_reference");
+        assert_eq!(json["scope"], json!(["os"]));
+        assert!(json.get("explicit").is_none());
+        assert!(json.get("attrs").is_none());
+        assert_eq!(node.kind(), "pending_reference");
+        assert_eq!(serde_json::from_value::<Node>(json).unwrap(), node);
+        assert_eq!(node.descendants().count(), 2);
+    }
+
+    #[test]
+    fn object_target_round_trips() {
+        let node: Node = ObjectTarget {
+            id: "os-path-join".into(),
+            domain: "py".into(),
+            kind: "function".into(),
+            name: "os.path.join".into(),
+            ..ObjectTarget::default()
+        }
+        .into();
+        let json = serde_json::to_value(&node).unwrap();
+        assert_eq!(json["type"], "object_target");
+        assert!(json.get("display").is_none());
+        assert_eq!(node.kind(), "object_target");
+        assert!(node.children().is_empty());
+        assert_eq!(serde_json::from_value::<Node>(json).unwrap(), node);
+    }
+
+    #[test]
+    fn anchor_id_covers_anchors_and_object_targets() {
+        let anchor: Node = Anchor {
+            id: "a".into(),
+            ..Anchor::default()
+        }
+        .into();
+        let object: Node = ObjectTarget {
+            id: "b".into(),
+            ..ObjectTarget::default()
+        }
+        .into();
+        assert_eq!(anchor.anchor_id(), Some("a"));
+        assert_eq!(object.anchor_id(), Some("b"));
+        assert_eq!(text("c").anchor_id(), None);
     }
 
     #[test]
