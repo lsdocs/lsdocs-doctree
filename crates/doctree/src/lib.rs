@@ -10,7 +10,10 @@
 //! - Optional fields are omitted when empty, and unknown fields are ignored
 //!   when reading, so new fields can be added without breaking older plugins.
 //!
-//! Formats without a core node kind use [`Node::Custom`].
+//! Parsers represent directives and roles as [`Node::Directive`] and
+//! [`Node::Role`], selected as `"directive:<name>"` and `"role:<name>"`;
+//! the plugin that defines one replaces it with the nodes it stands for.
+//! [`Node::Custom`] is only for nodes plugins make.
 //!
 //! ## The shape every parser produces
 //!
@@ -221,13 +224,20 @@ pub enum Node {
     /// inventories of the site can list it. Otherwise like
     /// [`Node::Anchor`].
     ObjectTarget(ObjectTarget),
+    /// A directive as written in the source, e.g. `.. note::` in
+    /// reStructuredText, left for the plugin that defines it.
+    Directive(Directive),
+    /// A role as written in the source, e.g. `` :py:func:`f` ``, left for
+    /// the plugin that defines it.
+    Role(Role),
     /// A node kind defined by a plugin rather than by lsdocs.
     Custom(Custom),
 }
 
 impl Node {
     /// The name plugins use to select this node, e.g. in transformer
-    /// capabilities: the `type` tag for core kinds (`"heading"`), or
+    /// capabilities: the `type` tag for core kinds (`"heading"`),
+    /// `"directive:<name>"` and `"role:<name>"` for syntax nodes, or
     /// `"custom:<kind>"` for custom nodes.
     pub fn kind(&self) -> std::borrow::Cow<'static, str> {
         use std::borrow::Cow::{Borrowed, Owned};
@@ -263,6 +273,8 @@ impl Node {
             Node::Anchor(_) => "anchor",
             Node::PendingReference(_) => "pending_reference",
             Node::ObjectTarget(_) => "object_target",
+            Node::Directive(d) => return Owned(format!("directive:{}", d.name)),
+            Node::Role(r) => return Owned(format!("role:{}", r.name)),
             Node::Custom(c) => return Owned(format!("custom:{}", c.kind)),
         })
     }
@@ -301,6 +313,8 @@ impl Node {
             Node::Anchor(n) => n.span,
             Node::PendingReference(n) => n.span,
             Node::ObjectTarget(n) => n.span,
+            Node::Directive(n) => n.span,
+            Node::Role(n) => n.span,
             Node::Custom(n) => n.span,
         }
     }
@@ -340,6 +354,8 @@ impl Node {
             Node::Anchor(n) => &mut n.span,
             Node::PendingReference(n) => &mut n.span,
             Node::ObjectTarget(n) => &mut n.span,
+            Node::Directive(n) => &mut n.span,
+            Node::Role(n) => &mut n.span,
             Node::Custom(n) => &mut n.span,
         }
     }
@@ -366,6 +382,8 @@ impl Node {
             Node::FootnoteDefinition(n) => &n.children,
             Node::Figure(n) => &n.children,
             Node::Caption(n) => &n.children,
+            Node::Directive(n) => &n.children,
+            Node::Role(n) => &n.children,
             Node::Custom(n) => &n.children,
             Node::PendingReference(n) => &n.children,
             Node::CodeBlock(_)
@@ -404,6 +422,8 @@ impl Node {
             Node::FootnoteDefinition(n) => Some(&mut n.children),
             Node::Figure(n) => Some(&mut n.children),
             Node::Caption(n) => Some(&mut n.children),
+            Node::Directive(n) => Some(&mut n.children),
+            Node::Role(n) => Some(&mut n.children),
             Node::Custom(n) => Some(&mut n.children),
             Node::PendingReference(n) => Some(&mut n.children),
             Node::CodeBlock(_)
@@ -495,6 +515,8 @@ mod de {
             "anchor" => Anchor,
             "pending_reference" => PendingReference,
             "object_target" => ObjectTarget,
+            "directive" => Directive,
+            "role" => Role,
             "custom" => Custom,
         )
     }
@@ -823,6 +845,10 @@ pub struct LinkTarget {
     /// anchor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// An external destination, e.g. an object documented on another
+    /// site. Renderers use it as the link's location.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 node_struct! {
@@ -996,6 +1022,44 @@ fn is_false(value: &bool) -> bool {
 }
 
 node_struct! {
+    /// See [`Node::Directive`].
+    Directive {
+        /// The directive's name, e.g. `"note"` or `"py:function"`.
+        /// Selected as `"directive:<name>"`.
+        name: String,
+        /// The text after the name on the directive's first line, if any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        argument: Option<String>,
+        /// The directive's options: `true` for a flag, otherwise the
+        /// option's text.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        options: BTreeMap<String, Value>,
+        /// The directive's body as written, if any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        content: Option<String>,
+        /// The body parsed as nodes, for directives whose body is
+        /// markup.
+        #[serde(default)]
+        children: Vec<Node>,
+    }
+}
+
+node_struct! {
+    /// See [`Node::Role`].
+    Role {
+        /// The role's name, e.g. `"py:func"`. Selected as
+        /// `"role:<name>"`.
+        name: String,
+        /// The role's text as written, e.g. `os.path.join` in
+        /// `` :py:func:`os.path.join` ``.
+        text: String,
+        /// The text parsed as inline nodes.
+        #[serde(default)]
+        children: Vec<Node>,
+    }
+}
+
+node_struct! {
     /// See [`Node::Custom`].
     Custom {
         /// The plugin-defined kind, e.g. `"mermaid"`. Selected as
@@ -1164,11 +1228,100 @@ mod tests {
     }
 
     #[test]
+    fn directive_and_role_round_trip() {
+        let doc = Document {
+            children: vec![
+                Directive {
+                    name: "note".into(),
+                    argument: Some("Title".into()),
+                    ..Default::default()
+                }
+                .into(),
+                Paragraph {
+                    children: vec![
+                        Role {
+                            name: "py:func".into(),
+                            text: "f".into(),
+                            children: vec![text("f")],
+                            ..Default::default()
+                        }
+                        .into(),
+                    ],
+                    ..Default::default()
+                }
+                .into(),
+            ],
+            ..Document::new("a.md")
+        };
+        let json = serde_json::to_value(&doc).unwrap();
+        assert_eq!(json["children"][0]["type"], "directive");
+        assert!(json["children"][0].get("options").is_none());
+        assert!(json["children"][0].get("content").is_none());
+        assert_eq!(json["children"][1]["children"][0]["type"], "role");
+        assert_eq!(serde_json::from_value::<Document>(json).unwrap(), doc);
+    }
+
+    #[test]
+    fn syntax_kinds_carry_their_name() {
+        let directive: Node = Directive {
+            name: "note".into(),
+            ..Default::default()
+        }
+        .into();
+        let role: Node = Role {
+            name: "py:func".into(),
+            ..Default::default()
+        }
+        .into();
+        assert_eq!(directive.kind(), "directive:note");
+        assert_eq!(role.kind(), "role:py:func");
+    }
+
+    #[test]
+    fn link_target_url_round_trips() {
+        let target = LinkTarget {
+            url: Some("https://docs.python.org/3/library/os.html".into()),
+            ..LinkTarget::default()
+        };
+        let json = serde_json::to_value(&target).unwrap();
+        assert_eq!(
+            json,
+            json!({"url": "https://docs.python.org/3/library/os.html"})
+        );
+        assert_eq!(serde_json::from_value::<LinkTarget>(json).unwrap(), target);
+        assert!(
+            serde_json::to_value(LinkTarget::default())
+                .unwrap()
+                .get("url")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn kind_matches_the_type_tag() {
-        for node in sample().descendants() {
+        let syntax: Vec<Node> = vec![
+            Directive {
+                name: "note".into(),
+                ..Default::default()
+            }
+            .into(),
+            Role {
+                name: "py:func".into(),
+                ..Default::default()
+            }
+            .into(),
+        ];
+        let doc = sample();
+        for node in doc.descendants().chain(syntax.iter()) {
             let kind = node.kind();
             match node {
                 Node::Custom(c) => assert_eq!(kind, format!("custom:{}", c.kind)),
+                Node::Directive(_) | Node::Role(_) => {
+                    let tag = serde_json::to_value(node).unwrap()["type"].clone();
+                    let (prefix, name) = kind.split_once(':').unwrap();
+                    assert_eq!(json!(prefix), tag);
+                    assert!(!name.is_empty());
+                }
                 _ => {
                     let tag = serde_json::to_value(node).unwrap()["type"].clone();
                     assert_eq!(json!(kind), tag);
