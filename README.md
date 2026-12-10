@@ -5,7 +5,8 @@ built on an LSP-style protocol, whose parsers, transformers and renderers
 are plugins.
 
 The document tree every lsdocs plugin exchanges: `Document`, `Node` (the
-core node kinds plus `Custom`), byte-offset `Span`s and front-matter
+core node kinds, `Directive` and `Role` for syntax a plugin defines, and
+`Custom` for nodes plugins make), byte-offset `Span`s and front-matter
 metadata, with serde only. The serialized shape is part of the wire
 protocol (see `spec/wire.md` in
 [lsdocs-protocol](https://github.com/lsdocs/lsdocs-protocol)), and the
