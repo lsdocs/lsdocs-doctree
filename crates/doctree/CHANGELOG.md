@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/lsdocs/lsdocs-doctree/compare/lsdocs-doctree/v0.1.0...lsdocs-doctree/v0.2.0) - 2026-12-12
+
+### Added
+
+- *(doctree)* [**breaking**] directive and role nodes ([#20](https://github.com/lsdocs/lsdocs-doctree/pull/20))
+- *(doctree)* [**breaking**] add PendingReference and ObjectTarget nodes ([#14](https://github.com/lsdocs/lsdocs-doctree/pull/14))
+
 ## [0.1.0](https://github.com/lsdocs/lsdocs-doctree/releases/tag/lsdocs-doctree/v0.1.0) - 2026-11-22
 
 ### Added
