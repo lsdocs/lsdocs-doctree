@@ -28,7 +28,3 @@ sections, explicit ids only, link targets).
 
 ## TODO
 
-- [ ] Cell spans and stub columns for tables.
-- [ ] Image and figure sizing and alignment.
-- [ ] Inline kinds for sub/superscript and abbreviations (or settle on
-      the inline `custom` convention for them).
