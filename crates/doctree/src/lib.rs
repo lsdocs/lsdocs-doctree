@@ -184,6 +184,10 @@ pub enum Node {
     Emphasis(Emphasis),
     /// Strongly emphasized (usually bold) text.
     Strong(Strong),
+    /// Subscript text.
+    Subscript(Subscript),
+    /// Superscript text.
+    Superscript(Superscript),
     /// Inline code.
     InlineCode(InlineCode),
     /// A hyperlink.
@@ -257,6 +261,8 @@ impl Node {
             Node::Text(_) => "text",
             Node::Emphasis(_) => "emphasis",
             Node::Strong(_) => "strong",
+            Node::Subscript(_) => "subscript",
+            Node::Superscript(_) => "superscript",
             Node::InlineCode(_) => "inline_code",
             Node::Link(_) => "link",
             Node::Image(_) => "image",
@@ -297,6 +303,8 @@ impl Node {
             Node::Text(n) => n.span,
             Node::Emphasis(n) => n.span,
             Node::Strong(n) => n.span,
+            Node::Subscript(n) => n.span,
+            Node::Superscript(n) => n.span,
             Node::InlineCode(n) => n.span,
             Node::Link(n) => n.span,
             Node::Image(n) => n.span,
@@ -338,6 +346,8 @@ impl Node {
             Node::Text(n) => &mut n.span,
             Node::Emphasis(n) => &mut n.span,
             Node::Strong(n) => &mut n.span,
+            Node::Subscript(n) => &mut n.span,
+            Node::Superscript(n) => &mut n.span,
             Node::InlineCode(n) => &mut n.span,
             Node::Link(n) => &mut n.span,
             Node::Image(n) => &mut n.span,
@@ -374,6 +384,8 @@ impl Node {
             Node::TableCell(n) => &n.children,
             Node::Emphasis(n) => &n.children,
             Node::Strong(n) => &n.children,
+            Node::Subscript(n) => &n.children,
+            Node::Superscript(n) => &n.children,
             Node::Link(n) => &n.children,
             Node::Admonition(n) => &n.children,
             Node::DefinitionList(n) => &n.children,
@@ -414,6 +426,8 @@ impl Node {
             Node::TableCell(n) => Some(&mut n.children),
             Node::Emphasis(n) => Some(&mut n.children),
             Node::Strong(n) => Some(&mut n.children),
+            Node::Subscript(n) => Some(&mut n.children),
+            Node::Superscript(n) => Some(&mut n.children),
             Node::Link(n) => Some(&mut n.children),
             Node::Admonition(n) => Some(&mut n.children),
             Node::DefinitionList(n) => Some(&mut n.children),
@@ -499,6 +513,8 @@ mod de {
             "text" => Text,
             "emphasis" => Emphasis,
             "strong" => Strong,
+            "subscript" => Subscript,
+            "superscript" => Superscript,
             "inline_code" => InlineCode,
             "link" => Link,
             "image" => Image,
@@ -753,6 +769,16 @@ node_struct! {
 node_struct! {
     /// See [`Node::TableCell`].
     TableCell {
+        /// How many columns the cell spans, if more than one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        colspan: Option<u32>,
+        /// How many rows the cell spans, if more than one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rowspan: Option<u32>,
+        /// Whether this is a header cell outside a header row, e.g. one of
+        /// a stub column.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        header: bool,
         /// Content of the cell.
         #[serde(default)]
         children: Vec<Node>,
@@ -795,6 +821,24 @@ node_struct! {
     /// See [`Node::Strong`].
     Strong {
         /// Strongly emphasized content.
+        #[serde(default)]
+        children: Vec<Node>,
+    }
+}
+
+node_struct! {
+    /// See [`Node::Subscript`].
+    Subscript {
+        /// Content.
+        #[serde(default)]
+        children: Vec<Node>,
+    }
+}
+
+node_struct! {
+    /// See [`Node::Superscript`].
+    Superscript {
+        /// Content.
         #[serde(default)]
         children: Vec<Node>,
     }
@@ -862,6 +906,16 @@ node_struct! {
         /// Image title (often shown as a tooltip).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
+        /// Width, a CSS length (`200px`, `50%`, `3em`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<String>,
+        /// Height, a CSS length.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        height: Option<String>,
+        /// Alignment: floated or centered (`left`, `center`, `right`), or
+        /// vertical within its line (`top`, `middle`, `bottom`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        align: Option<ImageAlign>,
     }
 }
 
@@ -947,6 +1001,12 @@ node_struct! {
         /// Anchor identifier, e.g. for linking to the figure.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
+        /// Width, a CSS length (`60%`, `300px`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<String>,
+        /// Horizontal alignment.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        align: Option<Align>,
         /// Content, then an optional caption.
         #[serde(default)]
         children: Vec<Node>,
@@ -1074,7 +1134,27 @@ node_struct! {
     }
 }
 
-/// Horizontal alignment of a table column.
+/// Alignment of an [`Image`]: floated or centered, or vertical within
+/// its line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ImageAlign {
+    /// Floated left.
+    Left,
+    /// Centered on its own.
+    Center,
+    /// Floated right.
+    Right,
+    /// Its top at the top of the line.
+    Top,
+    /// Its middle at the middle of the line.
+    Middle,
+    /// Its bottom at the bottom of the line.
+    Bottom,
+}
+
+/// Horizontal alignment of a table column (or a figure).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -1101,7 +1181,7 @@ pub fn text(value: impl Into<String>) -> Node {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::panic)]
     use super::*;
     use serde_json::json;
 
@@ -1355,6 +1435,57 @@ mod tests {
         .into();
         assert_eq!(doc.title().as_deref(), Some("A b c"));
         assert_eq!(Document::new("x.md").title(), None);
+    }
+
+    #[test]
+    fn defaults_are_omitted() {
+        let nodes: Vec<Node> = vec![
+            TableCell::default().into(),
+            Image::default().into(),
+            Figure::default().into(),
+        ];
+        assert_eq!(
+            serde_json::to_value(&nodes).unwrap(),
+            json!([
+                {"type": "table_cell", "children": []},
+                {"type": "image", "url": "", "alt": ""},
+                {"type": "figure", "children": []},
+            ])
+        );
+    }
+
+    #[test]
+    fn spans_and_sizes_round_trip() {
+        for value in [
+            json!({"type": "table_cell", "colspan": 2, "rowspan": 3, "header": true, "children": []}),
+            json!({"type": "image", "url": "a.png", "alt": "", "width": "200px", "height": "50%", "align": "middle"}),
+            json!({"type": "figure", "width": "60%", "align": "center", "children": []}),
+        ] {
+            let node: Node = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&node).unwrap(), value);
+        }
+        let cell: Node =
+            serde_json::from_value(json!({"type": "table_cell", "children": []})).unwrap();
+        let Node::TableCell(cell) = cell else {
+            panic!("not a cell")
+        };
+        assert_eq!(
+            (cell.colspan, cell.rowspan, cell.header),
+            (None, None, false)
+        );
+    }
+
+    #[test]
+    fn sub_and_superscript() {
+        for kind in ["subscript", "superscript"] {
+            let node: Node = serde_json::from_value(
+                json!({"type": kind, "children": [{"type": "text", "value": "2"}]}),
+            )
+            .unwrap();
+            assert_eq!(node.kind(), kind);
+            assert_eq!(plain_text(std::slice::from_ref(&node)), "2");
+            assert_eq!(serde_json::to_value(&node).unwrap()["type"], json!(kind));
+        }
     }
 
     #[test]
