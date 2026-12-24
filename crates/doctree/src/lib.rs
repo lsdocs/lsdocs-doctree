@@ -55,7 +55,8 @@ pub struct Span {
     /// Offset one past the last byte.
     pub end: u32,
     /// The file, for content that a plugin brought in from another one (a
-    /// doc comment): its index in [`Document::sources`].
+    /// doc comment): its index in [`Document::sources`]. Only the spans of
+    /// a document's nodes, and of problems reported with it, have one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<u32>,
 }
@@ -91,7 +92,9 @@ pub struct Document {
     pub source: String,
     /// The other files that parts of the content come from, which
     /// [`Span::source`] counts from 0: relative to the site's source
-    /// directory, or absolute for a file outside it.
+    /// directory, or absolute for a file outside it, with `/` separators.
+    /// Files are only ever added at the end (see [`Document::add_source`]):
+    /// spans keep their meaning. They have none in another document.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<String>,
     /// Front matter and other document-level data.
