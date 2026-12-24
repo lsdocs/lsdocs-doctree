@@ -42,10 +42,11 @@ pub type Value = serde_json::Value;
 /// Document-level metadata, such as front matter.
 pub type Metadata = BTreeMap<String, Value>;
 
-/// A byte range within the document's source text.
+/// A byte range within the text of a file.
 ///
-/// Offsets count UTF-8 bytes from the start of the source, and `end` is
-/// exclusive. The source file is the enclosing [`Document::source`].
+/// Offsets count UTF-8 bytes from the start of the file, and `end` is
+/// exclusive. The file is the enclosing [`Document::source`], unless
+/// `source` names another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Span {
@@ -53,12 +54,31 @@ pub struct Span {
     pub start: u32,
     /// Offset one past the last byte.
     pub end: u32,
+    /// The file, for content that a plugin brought in from another one (a
+    /// doc comment): its index in [`Document::sources`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<u32>,
 }
 
 impl Span {
-    /// Creates a span from `start` (inclusive) to `end` (exclusive).
+    /// Creates a span from `start` (inclusive) to `end` (exclusive), in the
+    /// document's own source.
     pub const fn new(start: u32, end: u32) -> Self {
-        Self { start, end }
+        Self {
+            start,
+            end,
+            source: None,
+        }
+    }
+
+    /// This span, in the file [`Document::add_source`] gave the index
+    /// `source`.
+    #[must_use]
+    pub const fn in_source(self, source: u32) -> Self {
+        Self {
+            source: Some(source),
+            ..self
+        }
     }
 }
 
@@ -69,6 +89,11 @@ pub struct Document {
     /// Path of the source file, relative to the site's source directory,
     /// with `/` separators.
     pub source: String,
+    /// The other files that parts of the content come from, which
+    /// [`Span::source`] counts from 0: relative to the site's source
+    /// directory, or absolute for a file outside it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
     /// Front matter and other document-level data.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub metadata: Metadata,
@@ -83,6 +108,26 @@ impl Document {
         Self {
             source: source.into(),
             ..Self::default()
+        }
+    }
+
+    /// The index of the file `path` in [`Document::sources`], for
+    /// [`Span::in_source`]; it is added if it is not there.
+    pub fn add_source(&mut self, path: &str) -> u32 {
+        let at = self.sources.iter().position(|s| s == path);
+        let at = at.unwrap_or_else(|| {
+            self.sources.push(path.to_owned());
+            self.sources.len() - 1
+        });
+        u32::try_from(at).unwrap_or(u32::MAX)
+    }
+
+    /// The file `span`, one of this document's nodes', is in; `None` if it
+    /// names one the document does not list.
+    pub fn source_of(&self, span: Span) -> Option<&str> {
+        match span.source {
+            None => Some(&self.source),
+            Some(at) => self.sources.get(at as usize).map(String::as_str),
         }
     }
 
@@ -1519,5 +1564,32 @@ mod tests {
                 "custom:mermaid"
             ]
         );
+    }
+
+    #[test]
+    fn spans_in_other_files() {
+        let mut doc = Document::new("index.md");
+        let geo = doc.add_source("/p/src/geo.py");
+        let other = doc.add_source("/p/src/other.py");
+        assert_eq!((geo, other), (0, 1));
+        // Named once.
+        assert_eq!(doc.add_source("/p/src/geo.py"), geo);
+        let own = Span::new(1, 2);
+        assert_eq!(doc.source_of(own), Some("index.md"));
+        assert_eq!(doc.source_of(own.in_source(other)), Some("/p/src/other.py"));
+        assert_eq!(doc.source_of(own.in_source(9)), None);
+        // The document's own spans are written as they were.
+        let json = |span: Span| serde_json::to_value(span).unwrap();
+        assert_eq!(json(own), json!({"start": 1, "end": 2}));
+        let there = json!({"start": 1, "end": 2, "source": 1});
+        assert_eq!(json(own.in_source(other)), there);
+        assert_eq!(
+            serde_json::from_value::<Span>(there).unwrap(),
+            own.in_source(other)
+        );
+        let doc = serde_json::to_value(&doc).unwrap();
+        assert_eq!(doc["sources"], json!(["/p/src/geo.py", "/p/src/other.py"]));
+        let plain = serde_json::to_value(Document::new("a.md")).unwrap();
+        assert_eq!(plain, json!({"source": "a.md", "children": []}));
     }
 }
