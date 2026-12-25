@@ -159,7 +159,7 @@ impl Document {
 }
 
 /// The text of `nodes` without markup: text, inline code and image alt
-/// text, in order.
+/// text, in order. Blocks of code are left out.
 pub fn plain_text(nodes: &[Node]) -> String {
     let mut out = String::new();
     for node in nodes {
@@ -167,6 +167,7 @@ pub fn plain_text(nodes: &[Node]) -> String {
             Node::Text(t) => out.push_str(&t.value),
             Node::InlineCode(c) => out.push_str(&c.value),
             Node::Image(i) => out.push_str(&i.alt),
+            Node::CodeBlock(_) => {}
             other => out.push_str(&plain_text(other.children())),
         }
     }
@@ -270,7 +271,8 @@ pub enum Node {
     Anchor(Anchor),
     /// A cross-reference no plugin has resolved yet, e.g. `:py:func:` to an
     /// object documented elsewhere. Resolvers replace it with a link, or
-    /// leave it for a later one; the host reports and unwraps what is left.
+    /// leave it for a later one; the host unwraps what is left, and reports
+    /// it unless it is [optional](PendingReference::optional).
     PendingReference(PendingReference),
     /// An anchor naming a documented object (domain, kind, name), so that
     /// inventories of the site can list it. Otherwise like
@@ -446,8 +448,8 @@ impl Node {
             Node::Role(n) => &n.children,
             Node::Custom(n) => &n.children,
             Node::PendingReference(n) => &n.children,
-            Node::CodeBlock(_)
-            | Node::ThematicBreak(_)
+            Node::CodeBlock(n) => &n.children,
+            Node::ThematicBreak(_)
             | Node::Raw(_)
             | Node::Text(_)
             | Node::InlineCode(_)
@@ -461,6 +463,8 @@ impl Node {
     }
 
     /// Mutable access to this node's children, or `None` for leaf kinds.
+    /// Those of a [`Node::CodeBlock`] are its `value` again: see
+    /// [`CodeBlock::children`].
     pub fn children_mut(&mut self) -> Option<&mut Vec<Node>> {
         match self {
             Node::Section(n) => Some(&mut n.children),
@@ -488,8 +492,8 @@ impl Node {
             Node::Role(n) => Some(&mut n.children),
             Node::Custom(n) => Some(&mut n.children),
             Node::PendingReference(n) => Some(&mut n.children),
-            Node::CodeBlock(_)
-            | Node::ThematicBreak(_)
+            Node::CodeBlock(n) => Some(&mut n.children),
+            Node::ThematicBreak(_)
             | Node::Raw(_)
             | Node::Text(_)
             | Node::InlineCode(_)
@@ -787,6 +791,19 @@ node_struct! {
         info: Option<String>,
         /// The code itself.
         value: String,
+        /// The code again, as inline content, if it has more than text in
+        /// it: links on the types of a signature, say. `value` stays for
+        /// those who want only the code, to highlight or search it: to
+        /// change it, change or clear this too.
+        ///
+        /// Its text ([`plain_text`], so line breaks are in [`Text`]) is
+        /// `value`, unless a reference in it got other text when it was
+        /// resolved. To keep that from happening, give the reference its
+        /// text and make it [explicit](PendingReference::explicit). A
+        /// renderer that can puts the links into the highlighted code if
+        /// the two texts are the same, and else shows this as it is.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        children: Vec<Node>,
     }
 }
 
@@ -1097,6 +1114,12 @@ node_struct! {
         /// `children` with a better one.
         #[serde(default, skip_serializing_if = "is_false")]
         explicit: bool,
+        /// Whether it may well have no target (a type in a signature, which
+        /// need not be documented anywhere): if none is found, nothing is
+        /// reported, and it shows its children, or its `target` if it has
+        /// none.
+        #[serde(default, skip_serializing_if = "is_false")]
+        optional: bool,
         /// Domain-specific extras.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         attrs: BTreeMap<String, Value>,
@@ -1286,6 +1309,55 @@ mod tests {
         assert_eq!(node.kind(), "pending_reference");
         assert_eq!(serde_json::from_value::<Node>(json).unwrap(), node);
         assert_eq!(node.descendants().count(), 2);
+    }
+
+    #[test]
+    fn optional_reference_round_trips() {
+        let node: Node = PendingReference {
+            target: "geo::Id".into(),
+            optional: true,
+            ..PendingReference::default()
+        }
+        .into();
+        let json = serde_json::to_value(&node).unwrap();
+        assert_eq!(json["optional"], json!(true));
+        assert_eq!(serde_json::from_value::<Node>(json).unwrap(), node);
+        let required = serde_json::to_value(Node::from(PendingReference::default())).unwrap();
+        assert!(required.get("optional").is_none());
+    }
+
+    #[test]
+    fn code_with_links() {
+        let link: Node = Link {
+            url: "#Id".into(),
+            children: vec![text("Id")],
+            ..Link::default()
+        }
+        .into();
+        let mut node: Node = CodeBlock {
+            value: "Id make();".into(),
+            children: vec![link, text(" make();")],
+            ..CodeBlock::default()
+        }
+        .into();
+        let json = serde_json::to_value(&node).unwrap();
+        assert_eq!(json["value"], "Id make();");
+        assert_eq!(json["children"][0]["type"], "link");
+        assert_eq!(serde_json::from_value::<Node>(json).unwrap(), node);
+        assert_eq!(node.descendants().count(), 4);
+        assert_eq!(node.children_mut().unwrap().len(), 2);
+        // Code blocks have no part in a title or the like, with links too.
+        assert_eq!(plain_text(&[node]), "");
+        // One without links is written as it was.
+        let plain: Node = CodeBlock {
+            value: "a".into(),
+            ..CodeBlock::default()
+        }
+        .into();
+        assert_eq!(
+            serde_json::to_value(&plain).unwrap(),
+            json!({"type": "code_block", "value": "a"})
+        );
     }
 
     #[test]
