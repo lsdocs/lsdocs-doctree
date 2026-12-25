@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/lsdocs/lsdocs-doctree/compare/lsdocs-doctree/v0.1.0...lsdocs-doctree/v0.2.0) - 2026-12-25
+
+### Added
+
+- links in code blocks, and references that may have no target ([#25](https://github.com/lsdocs/lsdocs-doctree/pull/25))
+- spans in the files parts of a document come from ([#24](https://github.com/lsdocs/lsdocs-doctree/pull/24))
+- [**breaking**] cell spans and header cells, image and figure size and alignment, sub/superscript ([#21](https://github.com/lsdocs/lsdocs-doctree/pull/21))
+- *(doctree)* [**breaking**] directive and role nodes ([#20](https://github.com/lsdocs/lsdocs-doctree/pull/20))
+- *(doctree)* [**breaking**] add PendingReference and ObjectTarget nodes ([#14](https://github.com/lsdocs/lsdocs-doctree/pull/14))
+
 ## [0.1.0](https://github.com/lsdocs/lsdocs-doctree/releases/tag/lsdocs-doctree/v0.1.0) - 2026-11-22
 
 ### Added
