@@ -15,14 +15,9 @@ sections, explicit ids only, link targets).
 
 ## Known limitations
 
-- Tables have no cell spans (`morecols`, `morerows`) and no stub columns,
-  so parsers drop them.
-- Images have no `width`, `height`, `scale` or `align`; figures no
-  `figwidth` or `align`.
-- No inline kinds for `subscript`, `superscript`, `abbreviation`,
-  `acronym` or classed `inline` spans; parsers fall back to their text (or
-  to an inline `custom` node, `inline: true`, which renderers draw as an
-  inline element).
+- No inline kinds for `abbreviation`, `acronym` or classed `inline` spans:
+  parsers write an inline `custom` node (`inline: true`), which renderers
+  draw as an inline element, or only the text.
 - Topic and sidebar titles have no node of their own (parsers write bold
   paragraphs).
 
