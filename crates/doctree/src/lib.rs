@@ -997,9 +997,36 @@ node_struct! {
         /// A title replacing the kind's default one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
+        /// Whether a reader can fold it, and how it starts. None: it does
+        /// not fold. A renderer that cannot fold shows the content.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        collapsible: Option<Collapsible>,
         /// Content.
         #[serde(default)]
         children: Vec<Node>,
+    }
+}
+
+/// How an [`Admonition`] that folds starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Collapsible {
+    /// Its content is shown.
+    Open,
+    /// Only its title is shown.
+    Closed,
+}
+
+impl Collapsible {
+    /// What a directive's option `:collapsible:` says: open for `open` (in
+    /// any case, spaces around it ignored), closed for any other value and
+    /// for none.
+    pub fn from_option(value: Option<&str>) -> Self {
+        match value {
+            Some(v) if v.trim().eq_ignore_ascii_case("open") => Self::Open,
+            _ => Self::Closed,
+        }
     }
 }
 
@@ -1376,6 +1403,47 @@ mod tests {
         assert_eq!(node.kind(), "object_target");
         assert!(node.children().is_empty());
         assert_eq!(serde_json::from_value::<Node>(json).unwrap(), node);
+    }
+
+    #[test]
+    fn collapsible_is_optional_on_the_wire() {
+        let plain: Node = Admonition {
+            kind: "note".into(),
+            ..Admonition::default()
+        }
+        .into();
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("collapsible").is_none());
+        assert_eq!(serde_json::from_value::<Node>(json).unwrap(), plain);
+        for (value, text) in [(Collapsible::Open, "open"), (Collapsible::Closed, "closed")] {
+            let node: Node = Admonition {
+                kind: "note".into(),
+                collapsible: Some(value),
+                ..Admonition::default()
+            }
+            .into();
+            let json = serde_json::to_value(&node).unwrap();
+            assert_eq!(json["collapsible"], text);
+            assert_eq!(serde_json::from_value::<Node>(json).unwrap(), node);
+        }
+    }
+
+    #[test]
+    fn collapsible_from_option_is_open_only_for_open() {
+        for value in ["open", " Open ", "OPEN"] {
+            assert_eq!(
+                Collapsible::from_option(Some(value)),
+                Collapsible::Open,
+                "{value:?}"
+            );
+        }
+        for value in [None, Some(""), Some("closed"), Some("yes"), Some("opened")] {
+            assert_eq!(
+                Collapsible::from_option(value),
+                Collapsible::Closed,
+                "{value:?}"
+            );
+        }
     }
 
     #[test]
